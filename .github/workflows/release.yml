@@ -1,0 +1,65 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: almalinux:10
+    steps:
+      - name: Install build and test tools
+        run: |
+          dnf -y --enablerepo=crb install git jq python3 gcc-c++ make libstdc++-static binutils curl tar gzip
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate wrapper version and upstream selection
+        run: |
+          bash tests/version.sh
+          bash scripts/version.sh
+          python3 tests/upstream.py
+          python3 scripts/upstream.py
+      - name: Require the tag to match the selected upstream release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          selected="$(jq -er .tag selection.json)"
+          if [ "$selected" != "$TAG" ]; then
+            printf 'Tag %s does not match the latest stable upstream tag %s\n' "$TAG" "$selected" >&2
+            exit 1
+          fi
+      - name: Build the selected exact upstream commit
+        run: bash scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Create the GitHub release with all assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum --check --strict SHA256SUMS
+          head -n 3 BUILDINFO.txt > notes.txt
+          printf '\nLinux x86-64; glibc 2.39+. C++/GCC runtimes embedded. SHA256SUMS, corresponding source, COPYING and BUILDINFO attached.\n' >> notes.txt
+          # Fails if a release for this tag already exists; it is never overwritten.
+          gh release create "$TAG" --verify-tag --title "Bees $TAG" --notes-file notes.txt \
+            bees-linux-x86_64 SHA256SUMS bees-source.tar.gz COPYING BUILDINFO.txt

@@ -1,0 +1,38 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: almalinux:10
+    steps:
+      - name: Install build and test tools
+        run: |
+          dnf -y --enablerepo=crb install git jq python3 gcc-c++ make libstdc++-static binutils curl tar gzip
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate wrapper version and upstream selection
+        run: |
+          bash tests/version.sh
+          bash scripts/version.sh
+          python3 tests/upstream.py
+          python3 scripts/upstream.py
+          python3 tests/release-check.py
+      - name: Build the selected exact upstream commit
+        run: bash scripts/build.sh
+      - name: Test the publisher against a local fake release API
+        run: python3 tests/publish.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bees-linux-x86_64
+          path: dist/
+          if-no-files-found: error

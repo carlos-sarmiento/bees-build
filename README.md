@@ -1,49 +1,99 @@
-# Bees binary builds
+# bees-build
 
-Build the **latest stable Zygo/bees release tag** and publish a single Linux
-x86-64 executable. Tags containing `alpha`, `beta`, or `rc` are excluded
-case-insensitively. Numeric versions sort numerically, not lexicographically.
-Upstream uses Git tags for releases; its GitHub Releases list is empty.
+Build the **latest stable [Zygo/bees](https://github.com/Zygo/bees) release
+tag** as a single Linux x86-64 executable. Tags containing `alpha`, `beta`, or
+`rc` are excluded case-insensitively. Numeric versions sort numerically, not
+lexicographically. Upstream uses Git tags for releases; its GitHub Releases list
+is empty.
 
-## Build and publish
+## Quick start
 
-- `upstream.env` identifies the upstream repository. `scripts/upstream.py`
-  reads every upstream tags page and selects the newest stable numeric version.
-- The selection records the exact commit. Builds download that commit archive,
-  never upstream main or a moving tag URL, and record the source SHA-256.
-- Our binary release tag mirrors upstream, such as `v0.11`. `VERSION` separately
-  identifies this build wrapper using calendar versioning.
-- A complete existing release for the selected tag and exact upstream commit
-  skips both compilation and publication. Incomplete or retagged releases fail
-  rather than being overwritten.
-- Checks run on main/master pushes, pull requests and manual dispatch. No nightly
-  scheduler. PR/feature builds never publish; only the actual default branch can.
-- The native curl/jq publisher creates a draft, uploads all five checked assets
-  and publishes only after all uploads succeed. It uses the automatic
-  repository-scoped workflow token; no new secret is created.
+Requirements: Docker (or Podman) and network access to GitHub and the
+AlmaLinux package mirrors. The build runs in the same `almalinux:10` container
+CI uses.
 
-## Download and compatibility
+```bash
+git clone https://github.com/carlos-sarmiento/bees-build.git
+cd bees-build
+docker run --rm -v "$PWD:/src:Z" -w /src almalinux:10 bash -c '
+  set -euo pipefail
+  dnf -y --enablerepo=crb install git jq python3 gcc-c++ make libstdc++-static binutils curl tar gzip
+  bash tests/version.sh
+  python3 tests/upstream.py
+  python3 scripts/upstream.py      # writes selection.json
+  python3 tests/release-check.py
+  bash scripts/build.sh            # writes dist/
+  python3 tests/publish.py
+'
+ls dist/
+```
 
-Verify `bees-linux-x86_64` against attached `SHA256SUMS`, copy it to
-`/usr/local/bin/bees`, and set executable permissions. Deployment tooling downloads the
-binary; it does not build bees.
+`dist/` then holds `bees-linux-x86_64`, `SHA256SUMS`, `bees-source.tar.gz`,
+`COPYING` and `BUILDINFO.txt`. Files written from inside the container are
+owned by root.
 
-CI uses the floating almalinux:10 builder.
-Generic x86-64 flags and embedded C++/GCC runtimes avoid extra compiler runtime
-packages on the target. Normal OS glibc 2.39 or newer supplies libc/libm.
-CLI checks validate the selected version banner and required worker, scan-mode
-and throttle arguments. The current stable v0.11 binary passed in a clean Alma
-container. It has no --version switch; the version is printed with help.
+`scripts/upstream.py` uses the unauthenticated GitHub API, which allows 60
+requests per hour per IP address.
 
-For local reproduction, first run `python3 scripts/upstream.py`, then use the
-same Alma builder and packages from the workflow to run `bash scripts/build.sh`.
-Selection, idempotence and draft-publication safety have local fixture tests.
-Actual token permissions and released checksums still require real publication
-verification before downstream rollout.
+## How it works
 
-## License and source
+- `upstream.env` names the upstream repository. `scripts/upstream.py` reads
+  every upstream tags page and selects the newest stable numeric version.
+- The selection records the exact commit. `scripts/build.sh` downloads that
+  commit archive, never upstream main or a moving tag URL, and records the
+  source SHA-256 in `BUILDINFO.txt`.
+- The binary release tag mirrors upstream, such as `v0.11`. `VERSION`
+  separately identifies this build wrapper using calendar versioning
+  (`scripts/version.sh` validates it).
+- The build uses generic x86-64 flags and embeds the C++/GCC runtimes, so the
+  target needs no extra compiler runtime packages. The system glibc 2.39 or
+  newer supplies libc/libm.
+- The build checks the binary's help output for the selected version banner and
+  for the worker, scan-mode and throttle arguments. bees has no `--version`
+  switch; the version is printed with help.
 
-Bees is upstream software: [Zygo/bees](https://github.com/Zygo/bees). Releases
-include `bees-source.tar.gz`, COPYING and BUILDINFO, preserving GPL-3.0 and other
-notices in the exact source archive. BUILDINFO records tag, commit, source
-checksum, compiler and wrapper version. Consumers download only the executable.
+## CI and releases
+
+- `.github/workflows/ci.yml` runs the tests and a full build on pushes to
+  `main`, pull requests and manual dispatch, and uploads `dist/` as a workflow
+  artifact.
+- `.github/workflows/release.yml` runs when a tag such as `v0.11` is pushed.
+  The tag must equal the selected latest stable upstream tag. It builds from
+  source and creates a GitHub release with all five files. It never overwrites
+  an existing release.
+
+## Installing a release
+
+Download `bees-linux-x86_64` and `SHA256SUMS` from a release, verify with
+`sha256sum --check --ignore-missing SHA256SUMS`, copy the binary to
+`/usr/local/bin/bees` and make it executable.
+
+## Publishing to a Forgejo or Gitea instance
+
+`scripts/check-release.sh` and `scripts/publish.sh` implement an optional
+publisher for the Forgejo/Gitea release API. They read `FORGEJO_URL`,
+`FORGEJO_REPO`, and for publishing `FORGEJO_TOKEN` (a token with write access
+to the repository's releases) and `FORGEJO_SHA` (the commit the release tag
+points at).
+
+- `check-release.sh` writes `publish=true` or `publish=false` to
+  `$GITHUB_OUTPUT`. A complete existing release for the selected tag and exact
+  upstream commit is skipped; an incomplete or retagged release fails rather
+  than being overwritten.
+- `publish.sh` verifies `dist/SHA256SUMS`, creates a draft release, uploads
+  all five files and publishes the release only after every upload succeeds.
+
+`tests/release-check.py` and `tests/publish.py` exercise both scripts against
+a local fake API; they never contact a real server.
+
+## License
+
+The build scripts in this repository are copyright Carlos G. Sarmiento and are
+licensed under the GNU General Public License, version 3 or (at your option)
+any later version (`GPL-3.0-or-later`). See [COPYING](COPYING).
+
+bees is upstream software, copyright Zygo Blaxell, licensed GPL-3.0-or-later:
+[Zygo/bees](https://github.com/Zygo/bees). Every release includes the exact
+upstream source archive (`bees-source.tar.gz`), its `COPYING` and
+`BUILDINFO.txt`, which records the tag, commit, source checksum, compiler and
+wrapper version.
