@@ -20,6 +20,9 @@ def exercise(mode):
         def log_message(self, *_):
             pass
 
+        def check_auth(self):
+            assert self.headers["Authorization"] == "token test-only", self.headers["Authorization"]
+
         def reply(self, status, body):
             data = json.dumps(body).encode()
             self.send_response(status)
@@ -29,12 +32,14 @@ def exercise(mode):
             self.wfile.write(data)
 
         def do_GET(self):
+            self.check_auth()
             if mode == "wrong-tag":
                 self.reply(200, {"commit": {"sha": "b" * 40}})
             else:
                 self.reply(404, {})
 
         def do_POST(self):
+            self.check_auth()
             data = self.rfile.read(int(self.headers["Content-Length"]))
             if self.path.endswith("/releases"):
                 payload = json.loads(data)
@@ -54,6 +59,7 @@ def exercise(mode):
                 self.reply(201, {"name": name, "size": len(original)})
 
         def do_PATCH(self):
+            self.check_auth()
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert payload == {"draft": False} and tuple(state["assets"]) == ASSETS
             state["published"] = True
@@ -70,6 +76,7 @@ def exercise(mode):
         server.shutdown()
         server.server_close()
         worker.join()
+    assert "test-only" not in Path("scripts/publish.sh").read_text()
     if mode == "success":
         assert result.returncode == 0 and state["published"], result.stderr
     else:

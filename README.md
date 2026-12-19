@@ -39,9 +39,10 @@ requests per hour per IP address.
 
 - `upstream.env` names the upstream repository. `scripts/upstream.py` reads
   every upstream tags page and selects the newest stable numeric version.
-- The selection records the exact commit. `scripts/build.sh` downloads that
-  commit archive, never upstream main or a moving tag URL, and records the
-  source SHA-256 in `BUILDINFO.txt`.
+- The selection records the exact commit. `scripts/build.sh` fetches that
+  commit with Git, which verifies every object against the commit ID, never
+  upstream main or a moving tag URL. It makes the source archive from the
+  verified tree and records its SHA-256 in `BUILDINFO.txt`.
 - The binary release tag mirrors upstream, such as `v0.11`. `VERSION`
   separately identifies this build wrapper using calendar versioning
   (`scripts/version.sh` validates it).
@@ -82,6 +83,8 @@ points at).
   than being overwritten.
 - `publish.sh` verifies `dist/SHA256SUMS`, creates a draft release, uploads
   all five files and publishes the release only after every upload succeeds.
+  The token reaches curl through a mode-0600 header file, never on the
+  command line where other local users could read it.
 
 `tests/release-check.py` and `tests/publish.py` exercise both scripts against
 a local fake API; they never contact a real server.

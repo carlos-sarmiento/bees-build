@@ -10,11 +10,20 @@ mkdir -p "$out"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 archive="$work/source.tar.gz"
-curl --fail --location --silent --show-error \
-  "https://codeload.github.com/$UPSTREAM_REPOSITORY/tar.gz/$UPSTREAM_COMMIT" -o "$archive"
+# Fetch the exact selected commit with Git rather than an unverified codeload
+# tarball: Git checks every object against the commit hash recorded in
+# selection.json, so the source cannot be swapped in transit or upstream
+# without the commit ID changing. The corresponding-source archive is then
+# produced locally from that verified tree.
+git -C "$work" init --quiet source
+git -C "$work/source" fetch --quiet --depth 1 \
+  "https://github.com/$UPSTREAM_REPOSITORY.git" "$UPSTREAM_COMMIT"
+git -C "$work/source" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+[[ "$(git -C "$work/source" rev-parse HEAD)" == "$UPSTREAM_COMMIT" ]]
+git -C "$work/source" fsck --no-progress --no-dangling --strict
+git -C "$work/source" archive --format=tar --prefix="bees-$UPSTREAM_TAG/" HEAD | gzip -n > "$archive"
+rm -rf "$work/source/.git"
 UPSTREAM_SHA256="$(sha256sum "$archive" | cut -d ' ' -f1)"
-mkdir "$work/source"
-tar -xzf "$archive" --strip-components=1 -C "$work/source"
 make -C "$work/source" -j"${BUILD_JOBS:-4}" src BEES_VERSION="$UPSTREAM_TAG" \
   LDFLAGS='-static-libstdc++ -static-libgcc' CXXFLAGS='-march=x86-64 -mtune=generic'
 install -m u=rwx,go=rx "$work/source/bin/bees" "$out/bees-linux-x86_64"
